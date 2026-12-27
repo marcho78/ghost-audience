@@ -1,0 +1,7 @@
+Package {
+    name: "sprites"
+    src: "."
+    entry: "sprites.main"
+    caps: [.Fs, .Stdio]
+    deps: [Dep { name: "image", source: .Blood }]
+}

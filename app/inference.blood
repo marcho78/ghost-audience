@@ -1,0 +1,396 @@
+/// A single reusable llama.blood graph. In each pass the reader rows share
+/// only the common part of the prompt. Each row has its own sampler and KV tail.
+namespace ghost
+
+priv const SHARED: u32 = 2816
+priv const TAIL: u32 = 160
+priv const INPUT_TOKENS: u64 = 2048
+
+@derive(Copy, Eq)
+priv enum Phase { Ideas, Write, Review, Vote }
+
+priv struct Row {
+    priv input: Vec<u32>
+    priv output: Vec<u32> = []
+    priv intent: str = ""
+    priv sampler: bcpp.Sampler
+    priv done: bool = false
+    priv choice: u32 = 0
+    priv mark: u32 = 0
+    priv weight: i64 = 0
+}
+
+pub struct Room {
+    priv graph: bcpp.Graph
+    priv tok: bcpp.Tokenizer
+    priv style: bcpp.ChatStyle
+    priv views: Vec<u32>
+    priv labels: Vec<u32>
+    priv follow: Vec<u32>
+    priv digits: Vec<u32>
+    priv rows: Vec<Row> = []
+    priv phase: Phase = .Ideas
+    priv attempt: u64 = 0
+    priv step: u64 = 0
+    priv start: u64 = 0
+    priv seed: u64 = 0
+    priv shared: u64 = 0
+    priv generated: u64 = 0
+    priv source: str = ""
+    priv terms: Vec<str> = []
+    priv quantities: Vec<str> = []
+    priv extra_digits: Vec<u32> = []
+    priv post: str = ""
+    priv context: str = ""
+    priv quotes: Vec<str> = []
+    priv concerns: Vec<str> = []
+    priv subjects: Vec<str> = []
+    priv drafts: Vec<Draft> = []
+    priv picks: Vec<u64> = []
+    pub active: Option<u64> = .None
+    pub model_name: str
+}
+
+priv fn token_choices(tok: bcpp.Tokenizer, choices: [str]) -> Vec<u32> fails { bcpp.GpuError } {
+    let tokens: Vec<u32> = []
+    for word in choices {
+        let seq = tok.encode_text(word)
+        if seq.len() != 1 { fail bcpp.GpuError { message: "Expected a single token for '$word'." } }
+        tokens.push(seq[0])
+    }
+    tokens
+}
+
+pub fn Room.open(path: str) -> Room needs { bcpp.GpuSys } fails { bcpp.GpuError } {
+    let gpu = bcpp.Gpu.open()?
+    let m = bcpp.Model.open(gpu, path)?
+    let tok = bcpp.Tokenizer.from_head(m.head)?
+    tok.check_model(m.config.n_vocab)?
+    let style = bcpp.chat_style_for(m.head, "")?
+    let graph = bcpp.Graph.open(gpu, m, SHARED, TAIL, SEATS)?
+    let labels = token_choices(tok, [" A", " B", " C", " D", " E"])?
+    let views = token_choices(tok, [" positive", " negative", " neutral"])?
+    let follow = tok.encode_text("\nOpinion:")
+    let digits: Vec<u32> = []
+    for t in 0u64..tok.vocab.len() {
+        let bytes = tok.vocab[t]
+        if !bytes.is_empty() && bytes[0] >= 48 && bytes[0] <= 57 { digits.push(t.to_u32()) }
+    }
+    let parts = path.split("/")
+    let name = parts.pop() ?? "local"
+    Room { graph, tok: move tok, style, labels, views, digits, follow, model_name: name }
+}
+
+priv fn prefix_size(a: [u32], b: [u32]) -> u64 {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0u64..n { if a[i] != b[i] { return i } }
+    n
+}
+
+pub struct InputError { pub message: str }
+
+priv fn prompt(room: Room, system: str, user: str, lead: str) -> Vec<u32> fails { bcpp.GpuError } {
+    let ids = bcpp.chat_encode(room.tok, room.style, messages(system, user))?
+    if room.style == bcpp.ChatStyle.ChatMl { bcpp.chat_no_think(room.tok, room.style, mut ids)? }
+    for t in room.tok.encode_text(lead) { ids.push(t) }
+    ids
+}
+
+priv fn budget(phase: Phase) -> u64 {
+    match phase {
+        .Ideas => MAX_IDEAS
+        .Write => MAX_REPLY + 10
+        .Review => 8
+        _ => 1
+    }
+}
+
+/// Work from tokenized prompts to account for BPE merges across the boundary.
+/// Even identical prompts need one private token to start the decode.
+priv fn batch(mut room: Room, phase: Phase, system: str, users: [str], lead: str) needs { bcpp.GpuSys } fails { bcpp.GpuError } {
+    room.phase = phase
+    room.step = 0
+    room.graph.reset()
+    room.rows.clear()
+    let shared = SHARED.to_u64()
+    let inputs: Vec<Vec<u32>> = []
+    for user in users {
+        let ids = prompt(room, system, user, lead)?
+        shared = std.num.min(shared, ids.len() - 1)
+        if !inputs.is_empty() { shared = std.num.min(shared, prefix_size(inputs[0], ids)) }
+        inputs.push(move ids)
+    }
+    let base = if phase == Phase.Ideas { 0u64 } else { (room.attempt + 1) * SEATS.to_u64() }
+    for i in 0u64..SEATS.to_u64() {
+        let ids = inputs[i % inputs.len()]
+        if ids.len() - shared + budget(phase) > TAIL.to_u64() {
+            fail bcpp.GpuError { message: "Reply is outside the private token budget." }
+        }
+        room.graph.config.check_context(ids.len(), budget(phase).to_u32())?
+        let p = bcpp.SampleParams {
+            temperature: if phase == Phase.Ideas { 0.76f32 } else { 0.69f32 },
+            top_k: 48, top_p: 0.94f32, min_p: 0.025f32, repeat_penalty: 1.04f32,
+            repeat_last_n: 24, seed: std.rand.splitmix_word(room.seed, base + i),
+        }
+        room.rows.push(Row { input: ids.slice(shared, ids.len()), sampler: bcpp.Sampler.new(p) })
+    }
+    room.shared += shared
+    room.graph.prefill(inputs[0][0..shared])?
+}
+
+pub fn Room.begin(mut room: Room, post: str, context: str, seed: u64, flight: u64) needs { bcpp.GpuSys } fails { bcpp.GpuError, InputError } {
+    if room.active.is_some() { fail bcpp.GpuError { message: "A round is in progress" } }
+    if !valid_post(post) { fail InputError { message: "Write a post of 1 to $LIMIT characters." } }
+    if !fits_text(context, CONTEXT_LIMIT) { fail InputError { message: "Use up to $CONTEXT_LIMIT characters of context." } }
+    room.start = std.perf.now_ns()
+    room.seed = seed
+    room.attempt = 0
+    room.shared = 0
+    room.generated = 0
+    room.subjects.clear()
+    room.concerns.clear()
+    room.drafts.clear()
+    room.picks.clear()
+    room.source = question(post, context)
+    let ids = room.tok.encode_text(room.source)
+    if ids.len() > INPUT_TOKENS {
+        fail InputError { message: "The source takes too many model tokens. Shorten the excerpt." }
+    }
+    room.terms = words(room.source)
+    room.quantities = measurements(room.source)
+    room.extra_digits.clear()
+    for t in room.digits { if !ids.contains(t) { room.extra_digits.push(t) } }
+    let users = [room.source.clone()]
+    batch(mut room, .Ideas, BRAINSTORM, users, "Considerations:")?
+    room.post = expand_sizes(post, room.terms)
+    room.context = expand_sizes(context, room.terms)
+    let expanded = question(room.post, room.context)
+    if expanded != room.source && room.tok.encode_text(expanded).len() > INPUT_TOKENS {
+        room.post = post.clone()
+        room.context = context.clone()
+    } else {
+        room.source = expanded.clone()
+    }
+    room.active = .Some(flight)
+}
+
+/// Repeated openings get a lower probability, never a predetermined replacement.
+/// Lightly discourage inventing specs, prices and other numbers.
+priv fn vary(room: Room, index: u64, mut logits: Vec<f32>) {
+    for id in room.extra_digits { logits[id.to_u64()] -= 6.0f32 }
+    let line = room.rows[index].output
+    let n = line.len()
+    for row in room.rows {
+        if room.phase == Phase.Write && !room.rows[index].intent.is_empty() && !row.intent.is_empty() {
+            for t in row.output {
+                if room.tok.vocab[t.to_u64()].len() >= 5 { logits[t.to_u64()] -= 0.9f32 }
+            }
+        }
+        if n < 3 && row.output.len() > n && prefix_size(line, row.output) == n {
+            logits[row.output[n].to_u64()] -= if n == 0 { 4.5f32 } else { 3.5f32 }
+        }
+    }
+}
+
+priv fn sample(mut row: Row, tok: bcpp.Tokenizer, limit: u64, move logits: Vec<f32>) fails { bcpp.GpuError } {
+    let token = row.sampler.sample(mut logits)?
+    if row.output.is_empty() {
+        while tok.is_eog(token) || std.text.from_utf8_lossy(tok.token_bytes(token)).trim().is_empty() {
+            bcpp.ban(mut logits, [token])?
+            token = row.sampler.sample(mut logits)?
+        }
+    }
+    if tok.is_eog(token) { row.done = true; return }
+    row.sampler.accept(token)
+    row.output.push(token)
+    row.input.push(token)
+    row.done = row.output.len() >= limit || tok.vocab[token.to_u64()].contains(10)
+}
+
+priv fn classify(labels: [u32], logits: [f32], count: u64) -> u32 fails { bcpp.GpuError } {
+    let scores: Vec<f32> = [logits[labels[i].to_u64()] for i in 0u64..count]
+    let greedy = bcpp.Sampler.new(bcpp.SampleParams.greedy())
+    greedy.sample(mut scores)? + 1
+}
+
+/// Prefer a specific remark over generic filler or a misreading. Limit
+/// the influence of the logit margin so novelty can still break close ties.
+/// The stance and expression predictions have no effect on this score.
+priv fn review_weight(labels: [u32], logits: [f32], mark: u32) -> i64 {
+    let specific = logits[labels[0].to_u64()]
+    let generic = logits[labels[1].to_u64()]
+    let unrelated = logits[labels[2].to_u64()]
+    let alternative = if generic > unrelated { generic } else { unrelated }
+    let margin = specific - alternative
+    let score: i64 = 0
+    for v in 1i64..9 {
+        if margin >= v.to_f32() { score += 1 }
+        if margin <= -v.to_f32() { score -= 1 }
+    }
+    if mark == 2 { score -= 7 }
+    if mark == 3 { score -= 24 }
+    score
+}
+
+priv fn read_lines(room: Room) -> Vec<str> {
+    [clean_reply(std.text.from_utf8_lossy(room.tok.decode(row.output))) for row in room.rows]
+}
+
+priv fn writing(mut room: Room) needs { bcpp.GpuSys } fails { bcpp.GpuError } {
+    let users: Vec<str> = []
+    let system = match room.attempt {
+        0 => DIRECTION
+        1 => DISCUSS
+        2 => DEBATE
+        _ => CONDITION
+    }
+    let n = SEATS.to_u64()
+    let offset = 1 + std.rand.splitmix_word(room.seed, 100 + room.attempt) % (n-1)
+    for i in 0u64..n {
+        if room.attempt == 0 {
+            users.push(reader(room.source, room.subjects[i]))
+        } else if room.attempt == 1 || room.attempt == 3 {
+            let focus = room.quotes[i]
+            if focus.is_empty() || room.tok.encode_text(std.json.encode<str>(focus)).len() > 70 { users.push(reader(room.source, room.concerns[i])) }
+            else { users.push("${room.source}\nPart you noticed: ${std.json.encode<str>(focus)}") }
+        } else {
+            let other = room.drafts[room.picks[(i+offset)%n]]
+            if other.merit < MIN_MERIT { users.push(reader(room.source, room.subjects[i])) }
+            else { users.push("${room.source}\nAnother reader: ${std.json.encode<str>(other.line)}") }
+        }
+    }
+    batch(mut room, .Write, system, users, "Feeling:")?
+}
+
+priv fn next_phase(mut room: Room) needs { bcpp.GpuSys } fails { bcpp.GpuError } {
+    let n = SEATS.to_u64()
+    match room.phase {
+        .Ideas => {
+            let opinions = read_lines(room)
+            room.subjects = interests(opinions, room.source, [])
+            room.concerns = interests(opinions, room.source, room.subjects)
+            room.quotes = highlights(room.post, room.context, room.concerns)
+            writing(mut room)?
+        }
+        .Write => {
+            let lines = read_lines(room)
+            let users: Vec<str> = []
+            for i in 0u64..n {
+                let d = draft(i, lines[i], UNDECIDED, room.terms, room.quantities)
+                d.feeling = room.rows[i].intent.trim()
+                room.drafts.push(move d)
+                users.push("${room.source}\nReader: ${std.json.encode<str>(lines[i])}")
+            }
+            batch(mut room, .Review, REVIEW, users, "Quality:")?
+        }
+        .Review => {
+            let first = room.drafts.len() - n
+            for i in 0u64..n {
+                room.drafts[first+i].view = room.rows[i].choice
+                room.drafts[first+i].merit += room.rows[i].weight
+            }
+            room.picks = select_lines(room.drafts, n)
+            keep_contrast(room.drafts, mut room.picks)
+            let opposed = clear_contrast(room.drafts, room.picks)
+            let mixed = distinct_readings(room.drafts, room.picks)
+            let complete = complete_lines(room.drafts, room.picks)
+            // Two independent takes first. Ask for a counterpoint only if it
+            // could help. A missing detail can also justify reserving judgment.
+            let revisit = !opposed || weak_line(room.drafts, room.picks)
+            let retry = room.attempt < 3 && (!mixed || !complete)
+            if room.attempt == 0 || (room.attempt == 1 && revisit) || retry {
+                room.attempt += 1
+                writing(mut room)?
+                return
+            }
+            if !mixed || !complete {
+                fail bcpp.GpuError { message: "The room couldn't find 16 distinct replies with differing views. Try again or add some context." }
+            }
+            let users: Vec<str> = []
+            for i in room.picks {
+                let d = room.drafts[i]
+                users.push(expression(d.view, d.feeling, d.line))
+            }
+            batch(mut room, .Vote, FEELING, users, "Answer:")?
+        }
+        .Vote => ()
+    }
+}
+
+@derive(std.Json)
+pub struct Ballot {
+    pub votes: Vec<str>
+}
+
+/// Yield to the HTTP event loop after every GPU step. A disconnected browser
+/// can cancel any pass. No partial drafts or provisional votes are streamed.
+pub fn Room.tick(mut room: Room) -> Option<Ballot> needs { bcpp.GpuSys } fails { bcpp.GpuError } {
+    let tokens: Vec<u32> = []
+    let positions: Vec<u32> = []
+    let lengths: Vec<u32> = []
+    for row in room.rows {
+        let idx = std.num.min(room.step, row.input.len() - 1)
+        tokens.push(row.input[idx])
+        positions.push(room.graph.prefix_len + idx.to_u32())
+        lengths.push(idx.to_u32() + 1)
+    }
+    let _ = room.graph.decode_step(tokens, positions, lengths, SEATS)?
+    room.step += 1
+    let complete = true
+    for i in 0u64..room.rows.len() {
+        if room.rows[i].done { continue }
+        if room.step == room.rows[i].input.len() {
+            let logits = room.graph.logits_row(i.to_u32())?
+            if room.phase == Phase.Vote || room.phase == Phase.Review {
+                if room.phase == Phase.Review && room.rows[i].mark == 0 {
+                    let mark = classify(room.labels, logits, 3)?
+                    room.rows[i].mark = mark
+                    room.rows[i].weight = review_weight(room.labels, logits, mark)
+                    room.rows[i].input.push(room.labels[mark.to_u64()-1])
+                    for t in room.follow { room.rows[i].input.push(t) }
+                } else {
+                    if room.phase == Phase.Review {
+                        room.rows[i].choice = classify(room.views, logits, 3)?
+                    } else {
+                        room.rows[i].choice = classify(room.labels, logits, 5)?
+                    }
+                    room.rows[i].done = true
+                }
+            } else {
+                vary(room, i, mut logits)
+                let heading = room.phase == Phase.Write && room.rows[i].intent.is_empty()
+                let limit = if room.phase == Phase.Ideas { MAX_IDEAS } else if heading { 5u64 } else { MAX_REPLY }
+                sample(mut room.rows[i], room.tok, limit, move logits)?
+                if heading && room.rows[i].done {
+                    let raw = std.text.from_utf8_lossy(room.tok.decode(room.rows[i].output))
+                    let lead = if raw.ends_with("\n") { "Reply:" } else { "\nReply:" }
+                    for t in room.tok.encode_text(lead) { room.rows[i].input.push(t) }
+                    room.rows[i].intent = " ${clean_reply(raw)}"
+                    room.rows[i].output.clear()
+                    room.rows[i].done = false
+                }
+            }
+            room.generated += 1
+        }
+        if !room.rows[i].done { complete = false }
+    }
+    if !complete { return .None }
+    if room.phase == Phase.Vote {
+        room.active = .None
+        return .Some(Ballot { votes: [mood(row.choice) for row in room.rows] })
+    }
+    next_phase(mut room)?
+    .None
+}
+
+pub fn Room.result(room: Room) -> ResultSet {
+    let reactions: Vec<Reaction> = []
+    for i in 0u64..room.rows.len() {
+        let text = room.drafts[room.picks[i]].line.clone()
+        reactions.push(Reaction { id: i, mood: mood(room.rows[i].choice), text })
+    }
+    ResultSet {
+        reactions, shared_tokens: room.shared, generated_tokens: room.generated,
+        elapsed_ms: (std.perf.now_ns() - room.start) / 1_000_000, seed: room.seed,
+    }
+}

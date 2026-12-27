@@ -1,0 +1,345 @@
+/// Text comparisons are only for grounding, duplicate detection and sorting
+/// alternative drafts. They never infer which side of an issue a reader takes.
+namespace ghost
+
+pub fn words(text: str) -> Vec<str> {
+    let bytes = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(text) {
+        if b >= 65 && b <= 90 { bytes.push_byte(b + 32) }
+        else if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b >= 128 { bytes.push_byte(b) }
+        else { bytes.push_byte(32) }
+    }
+    let terms: Vec<str> = []
+    for s in (bytes.to_str() ?? "").split(" ") {
+        if !s.is_empty() && !terms.contains(s) { terms.push(s.clone()) }
+    }
+    terms
+}
+
+priv fn keys(text: str) -> Vec<str> {
+    let terms: Vec<str> = []
+    let common: Vec<str> = ["the", "and", "that", "this", "but", "are", "you", "your", "for", "with", "they", "what", "how", "can"]
+    for s in words(text) {
+        if s.len() < 3 { continue }
+        if common.contains(s) { continue }
+        if s.len() > 4 && s.ends_with("s") { terms.push(s[0..s.len()-1].clone()) }
+        else { terms.push(s.clone()) }
+    }
+    terms
+}
+
+/// A new name or acronym can indicate a comparison or a speculative tangent.
+/// A small penalty lets an equally strong, better-grounded alternative win.
+priv fn introduced_name(line: str, source: Vec<str>) -> bool {
+    let first = true
+    for piece in line.split(" ") {
+        if piece.is_empty() { continue }
+        let b = piece.byte(0)
+        let capital = b >= 65 && b <= 90
+        if !first && capital && piece.len() > 1 {
+            let name = words(piece).get_cloned(0) ?? ""
+            if name.len() < 2 || source.contains(name) { continue }
+            if name.ends_with("s") && source.contains(name[0..name.len()-1]) { continue }
+            return true
+        }
+        first = piece.ends_with(".") || piece.ends_with("!") || piece.ends_with("?")
+    }
+    false
+}
+
+priv fn contains_digit(text: str) -> bool {
+    for c in text.chars() { if c >= 48 && c <= 57 { return true } }
+    false
+}
+
+priv fn numeric(c: u8) -> bool { c >= 48 && c <= 57 }
+
+priv fn letter(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+/// Keep a measurement with its written unit. An "8-slide" report isn't
+/// evidence of an "8-hour" run. Decimal figures and currencies stay intact.
+pub fn measurements(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if !numeric(text.byte(i)) { i += 1; continue }
+        let first = i
+        let cash = i > 0 && text.byte(i-1) == 36
+        while i < text.len() {
+            let b = text.byte(i)
+            if numeric(b) { i += 1; continue }
+            if (b == 46 || b == 44) && i+1 < text.len() && numeric(text.byte(i+1)) { i += 1; continue }
+            break
+        }
+        let number = text[first..i].clone().replace(",", "")
+        let unit = ""
+        if i < text.len() && text.byte(i) == 37 {
+            unit = "%"
+        } else {
+            let j = i
+            if !cash && j < text.len() && (text.byte(j) == 32 || text.byte(j) == 45) { j += 1 }
+            let start = j
+            while j < text.len() && letter(text.byte(j)) { j += 1 }
+            unit = words(text[start..j].clone()).get_cloned(0) ?? ""
+            if unit.len() > 3 && unit.ends_with("s") { unit = unit[0..unit.len()-1].clone() }
+        }
+        let kind = if cash { "price" } else { "" }
+        found.push("$kind$number$unit")
+    }
+    found
+}
+
+pub fn new_quantity(line: str, source: Vec<str>) -> bool {
+    for t in measurements(line) { if !source.contains(t) { return true } }
+    false
+}
+
+/// Each reader brainstorms their own list. Prefer a specific idea with some
+/// support in the source or other readings, and give repeated ideas less weight.
+/// An empty second choice means reread the whole post without a suggested topic.
+pub fn interests(lists: [str], source: str, previous: [str]) -> Vec<str> {
+    let pool = [keys(line) for line in lists]
+    let original = keys(source)
+    let used: Vec<str> = []
+    let result: Vec<str> = []
+    for i in 0u64..lists.len() {
+        let line = lists[i]
+        let best = ""
+        let high: i64 = -1000
+        for part in line.split(",") {
+            let s = part.trim().replace("*", "").replace("\"", "")
+            if s.len() < 3 || s.len() > 46 || s.contains(":") || s.contains("\n") || contains_digit(s) { continue }
+            let terms = keys(s)
+            if terms.is_empty() || terms.len() > 5 { continue }
+            if i < previous.len() && terms == keys(previous[i]) { continue }
+            let grounded = false
+            let score: i64 = if terms.len() == 1 { -4 } else { 0 }
+            for t in terms {
+                let support: i64 = 0
+                for other in pool { if other.contains(t) { support += 1 } }
+                if support >= 2 || original.contains(t) { grounded = true }
+                if support >= 3 { score += 3 } else if support == 1 { score -= 4 }
+                if original.contains(t) { score += 2 }
+                for u in used { if u == t { score -= 12 } }
+            }
+            if grounded && score > high {
+                high = score
+                best = s.clone()
+            }
+        }
+        for t in keys(best) { used.push(t.clone()) }
+        result.push(best.clone())
+    }
+    result
+}
+
+/// A low-quality line may need a new draft. It cannot count as evidence of
+/// dissent or become the premise for someone else's counterpoint.
+pub const MIN_MERIT: i64 = -12
+pub const SUPPORT: u32 = 1
+pub const OBJECT: u32 = 2
+pub const UNDECIDED: u32 = 3
+
+pub struct Draft {
+    pub feeling: str = ""
+    pub seat: u64
+    pub line: str
+    pub terms: Vec<str>
+    pub view: u32
+    pub merit: i64
+}
+
+pub fn draft(seat: u64, line: str, view: u32, source: Vec<str>, quantities: Vec<str>) -> Draft {
+    let terms = keys(line)
+    let merit: i64 = 0
+    if line.len() < 12 || terms.len() < 2 { merit -= 10 }
+    if line.len() > 132 || line.contains("  ") || line.contains("�") || line.contains("**") { merit -= 12 }
+    if new_quantity(line, quantities) { merit -= 30 }
+    if introduced_name(line, source) { merit -= 7 }
+    if line.ends_with(".") || line.ends_with("?") || line.ends_with("!") { merit += 3 }
+    if line.starts_with("\"") && !line.ends_with("\"") { merit -= 14 }
+    if line.ends_with("\"") && !line.contains(" \"") { merit -= 7 }
+    let known: i64 = 0
+    for t in terms { if source.contains(t) { known += 1 } }
+    if known > 0 { merit += 3 }
+    if terms.len().to_i64() == known { merit -= 10 }
+    if line.is_empty() { merit = -10000 }
+    Draft { seat, line: line.clone(), terms, view, merit }
+}
+
+pub fn similarity(a: Draft, b: Draft) -> i64 {
+    if a.line.eq_ignore_ascii_case(b.line) { return 1000 }
+    if a.terms.is_empty() || b.terms.is_empty() { return 0 }
+    let same: i64 = 0
+    for t in a.terms { if b.terms.contains(t) { same += 1 } }
+    let n = (a.terms.len() + b.terms.len()).to_i64()
+    let ratio = 200 * same / n
+    if ratio >= 70 { return 90 }
+    if ratio >= 50 { return 25 }
+    if same >= 2 { return 3 }
+    0
+}
+
+pub fn select_lines(drafts: [Draft], count: u64) -> Vec<u64> {
+    let picks: Vec<u64> = [i for i in 0u64..count]
+    // Coordinate descent gives a seat another chance to avoid duplicating a
+    // neighbor who had fewer choices. Each seat can only use its own drafts.
+    for _ in 0..3 {
+        for seat in 0u64..count {
+            let high: i64 = -100000
+            for i in 0u64..drafts.len() {
+                let candidate = drafts[i]
+                if candidate.seat != seat { continue }
+                let score = candidate.merit
+                for j in picks {
+                    if drafts[j].seat != seat { score -= similarity(candidate, drafts[j]) }
+                }
+                if score > high {
+                    picks[seat] = i
+                    high = score
+                }
+            }
+        }
+    }
+    picks
+}
+
+/// Match a reader's own subject to a literal sentence in a multi-part source.
+/// No quoted fragment can come from outside the supplied text.
+pub fn highlights(post: str, context: str, subjects: [str]) -> Vec<str> {
+    let parts: Vec<str> = []
+    for text in [post.clone(), context.clone()] {
+        let sentences = text.replace(". ", ".\n").replace("? ", "?\n").replace("! ", "!\n").replace("; ", ";\n")
+        for line in sentences.split("\n") {
+            if !line.trim().is_empty() && line.len() <= 128 && !parts.contains(line.trim()) { parts.push(line.trim()) }
+        }
+    }
+    let used: Vec<i64> = [0i64 for _ in parts]
+    let fragments = [keys(p) for p in parts]
+    let result: Vec<str> = []
+    for idea in subjects {
+        let best: i64 = 0
+        let selected: u64 = 0
+        let terms = keys(idea)
+        for i in 0u64..fragments.len() {
+            let score: i64 = 0
+            for t in terms { if fragments[i].contains(t) { score += 10 } }
+            score -= used[i]
+            if score > best { best = score; selected = i }
+        }
+        if parts.len() < 2 || best <= 0 { result.push(""); continue }
+        result.push(parts[selected].clone())
+        used[selected] += 1
+    }
+    result
+}
+
+/// Keep scaled model sizes and their units together in the reading given to
+/// a small model. A bare M/B/T next to "model" can otherwise look like a count
+/// of models. Never touch unrelated figures, the source preview or exports.
+pub fn expand_sizes(text: str, terms: Vec<str>) -> str {
+    if text.len() < 8 { return text.clone() }
+    if !terms.contains("ai") && !terms.contains("llm") && !terms.contains("llms") && !terms.contains("inference") { return text.clone() }
+    let out = ""
+    let from_byte: u64 = 0
+    for i in 1u64..text.len() {
+        let c = text.byte(i)
+        if c != 66 && c != 77 && c != 84 { continue }
+        if !numeric(text.byte(i-1)) || i + 7 > text.len() { continue }
+        let suffix = text[i+1..text.len()]
+        let model = false
+        for word in [" model", " language model", " AI model"] {
+            if !suffix.starts_with(word) { continue }
+            let end = i+1+word.len()
+            if end < text.len() && text.byte(end) == 115 { end += 1 }
+            if end == text.len() || !letter(text.byte(end)) { model = true }
+        }
+        if !model { continue }
+        let start = i - 1
+        while start > 0 && (numeric(text.byte(start-1)) || text.byte(start-1) == 46) { start -= 1 }
+        if start > 0 && (text.byte(start-1) == 36 || letter(text.byte(start-1))) { continue }
+        out.push(text[from_byte..i+1])
+        out.push("-parameter")
+        from_byte = i+1
+    }
+    out.push(text[from_byte..text.len()])
+    out
+}
+
+/// Opinions and expressions are separate predictions. A room of sixteen
+/// smiles and frowns can still endorse the very same claim.
+pub fn clear_contrast(drafts: [Draft], picks: [u64]) -> bool {
+    let support = false
+    let objection = false
+    for i in picks {
+        let d = drafts[i]
+        if d.merit < MIN_MERIT { continue }
+        support = support || d.view == SUPPORT
+        objection = objection || d.view == OBJECT
+    }
+    support && objection
+}
+
+pub fn distinct_readings(drafts: [Draft], picks: [u64]) -> bool {
+    let first: u32 = 0
+    for i in picks {
+        let d = drafts[i]
+        if d.merit < MIN_MERIT { continue }
+        if first != 0 && d.view != first { return true }
+        first = d.view
+    }
+    false
+}
+
+/// Keep the strongest real alternative when a similarity tie would otherwise
+/// collapse the whole selection to one view. No text or emotion is changed.
+pub fn keep_contrast(drafts: [Draft], mut picks: Vec<u64>) {
+    if clear_contrast(drafts, picks) { return }
+    let mixed = distinct_readings(drafts, picks)
+    let best = picks.len()
+    let chosen: u64 = 0
+    let highest: i64 = -100000
+    for i in 0u64..drafts.len() {
+        let d = drafts[i]
+        if d.merit < MIN_MERIT || i == picks[d.seat] { continue }
+        let previous = picks[d.seat]
+        picks[d.seat] = i
+        let different = clear_contrast(drafts, picks)
+        if different || (!mixed && distinct_readings(drafts, picks)) {
+            let gain = d.merit - drafts[previous].merit
+            if different { gain += 40 }
+            let close = false
+            for other in picks {
+                if other == i { continue }
+                let overlap = similarity(d, drafts[other])
+                if overlap >= 90 { close = true }
+                gain -= overlap
+            }
+            if !close && gain > highest {
+                highest = gain
+                best = d.seat
+                chosen = i
+            }
+        }
+        picks[d.seat] = previous
+    }
+    if best < picks.len() { picks[best] = chosen }
+}
+
+pub fn weak_line(drafts: [Draft], picks: [u64]) -> bool {
+    for pick in picks { if drafts[pick].merit < MIN_MERIT { return true } }
+    false
+}
+
+pub fn complete_lines(drafts: [Draft], picks: [u64]) -> bool {
+    for i in 0u64..picks.len() {
+        let line = drafts[picks[i]].line
+        if line.trim().is_empty() { return false }
+        for j in 0u64..i {
+            if line.eq_ignore_ascii_case(drafts[picks[j]].line) { return false }
+        }
+    }
+    true
+}

@@ -1,0 +1,6 @@
+* text=auto
+ghost text eol=lf
+*.blood text eol=lf
+*.png binary
+*.woff2 binary
+web/replay.js linguist-generated=true

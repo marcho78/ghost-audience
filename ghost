@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Everything created by setup stays in the checkout.
+set -eu
+root="$(cd -- "$(dirname -- "$0")" && pwd)"
+cd "$root"
+export PATH="$root/.local/blood:$root/.local/toolchain/usr/bin:$PATH"
+if [ -d "$root/.local/toolchain/usr/lib" ]; then
+    export LD_LIBRARY_PATH="$root/.local/toolchain/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+mkdir -p .local/tmp
+export TMPDIR="$root/.local/tmp"
+model="${GHOST_MODEL:-$root/.local/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf}"
+port="${GHOST_PORT:-4766}"
+target="$root/.local/ghost-audience"
+
+build_ghost_audience() {
+    if ! command -v blood > /dev/null || [ ! -d .local/llama.blood/src ]; then
+        echo "Run ./ghost setup first." >&2
+        exit 1
+    fi
+    blood build ghost.main --release -o "$target.next"
+    mv "$target.next" "$target"
+}
+
+case "${1:-run}" in
+    setup)
+        shift
+        if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
+            exec python3 scripts/setup.py --help
+        fi
+        python3 scripts/setup.py "$@"
+        build_ghost_audience
+        echo "Ready. Run ./ghost run"
+        ;;
+    build) build_ghost_audience ;;
+    run)
+        if [ ! -x "$target" ]; then build_ghost_audience; fi
+        if [ ! -f "$model" ]; then
+            echo "Missing $model. Run ./ghost setup or set GHOST_MODEL to a local GGUF path." >&2
+            exit 1
+        fi
+        exec "$target" "$model" "$port"
+        ;;
+    art)
+        blood run sprites.main
+        chmod 644 web/ghosts.png
+        ;;
+    test)
+        blood test app art
+        python3 tests/replay.py
+        ;;
+    smoke)
+        GHOST_MODEL="$model" python3 tests/live.py
+        ;;
+    pack)
+        python3 scripts/pack.py
+        ;;
+    *)
+        echo "Usage: ./ghost {setup [--no-model]|build|run|art|test|smoke|pack}" >&2
+        exit 2
+        ;;
+esac

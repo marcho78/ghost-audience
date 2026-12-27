@@ -1,0 +1,26 @@
+namespace sprites
+
+test "every costume and facial expression stays within its cell" {
+    for id in 0u64..COLS {
+        for frame in 0u64..ROWS {
+            let tile = sprite(id, frame)
+            let opaque: u64 = 0
+            for i in 0u64..tile.px.len() {
+                if tile.px[i] == 0 { continue }
+                opaque += 1
+                assert i % CELL > 0 && i % CELL < CELL - 1
+                assert i / CELL > 0 && i / CELL < CELL - 1
+            }
+            assert opaque > 500
+        }
+    }
+}
+
+test "all sixteen portraits are visually distinct" {
+    let seen: Vec<u32> = []
+    for id in 0u64..COLS {
+        let col = palette(id).fill
+        assert !seen.contains(col)
+        seen.push(col)
+    }
+}

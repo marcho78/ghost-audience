@@ -1,0 +1,12 @@
+{
+  "name": "ghost-audience-browser-tests",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "pretest": "python3 scripts/pack.py",
+    "test": "node --test tests/browser.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

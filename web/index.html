@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#100e1b">
+  <meta name="description" content="Try a draft on sixteen AI ghosts. Watch them cheer, laugh, doubt, boo or leave the theater.">
+  <title>Ghost Audience</title>
+  <link rel="icon" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="replay.js"></script>
+  <script defer src="art.js"></script>
+  <script defer src="stage.js"></script>
+  <script defer src="sources.js"></script>
+  <script defer src="share.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main id="app">
+    <header class="topbar">
+      <h1><img src="favicon.svg" width="40" height="40" alt="">Ghost Audience</h1>
+      <div class="actions">
+        <button type="button" id="about" aria-label="How Ghost Audience works" aria-haspopup="dialog">
+          <span class="led"></span><span id="model">Connecting</span>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5m0-8v.15"/></svg>
+        </button>
+        <button type="button" class="toolbar-btn" id="sources" aria-label="News and posts" title="News and posts" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.8" ry="8"/><path d="M2 10h16"/></svg>
+          <span>News &amp; posts</span>
+        </button>
+        <button type="button" class="toolbar-btn" id="demo" disabled>
+          <svg class="play-glyph" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l11 7-11 7Z" fill="currentColor" stroke="none"/></svg>
+          <svg class="stop-glyph" viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" fill="currentColor" stroke="none"/></svg>
+          <span id="demo-text">Play demo</span>
+        </button>
+        <button type="button" class="toolbar-btn" id="save" title="Save this round" aria-label="Save this round" aria-haspopup="dialog" disabled>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>
+        </button>
+        <button type="button" class="toolbar-btn" id="expand" title="Full screen" aria-label="Full screen">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="room" aria-label="Audience theater">
+        <div class="stage" id="stage">
+          <canvas id="scenery" aria-hidden="true"></canvas>
+          <form id="composer" autocomplete="off">
+            <div class="meta">
+              <label for="post">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 14l-1 4 4-1L18 5l-3-3ZM12 5l3 3"/></svg>
+                <span id="draft-label">YOUR POST</span>
+              </label>
+              <button id="source-review" type="button" aria-haspopup="dialog" title="See the source and excerpt" hidden></button>
+              <span id="counter">0 / 280</span>
+            </div>
+            <div class="writing">
+              <textarea id="post" rows="2" aria-label="Your post" aria-describedby="hint" spellcheck="true" placeholder="Type your post here…" disabled></textarea>
+            </div>
+            <div class="post-controls">
+              <button type="button" id="example" disabled>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3"/><path d="M6.5 6.5h.05m6.95 0h.05M10 10h.05m-3.55 3.5h.05m6.95 0h.05" stroke-width="2.6"/></svg>
+                <span>Try another</span>
+              </button>
+              <button type="submit" id="send" disabled>
+                <span id="send-label">Get reactions</span>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 4v8H3m4-4-4 4 4 4"/></svg>
+              </button>
+            </div>
+          </form>
+          <canvas id="actors" aria-hidden="true"></canvas>
+          <div id="seats" role="group" aria-label="Select a ghost for its reply"></div>
+          <div id="nametag" hidden></div>
+          <div id="speech" hidden aria-hidden="true"><strong></strong> <span></span></div>
+        </div>
+        <div class="reactions" id="counts" aria-label="Filter replies by reaction"></div>
+      </section>
+
+      <section class="chatter" aria-labelledby="chat-title">
+        <header>
+          <svg class="bubble" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 3H19V15H10L5 19V15H3Z"/><path d="M7 9h.1m3.9 0h.1m3.9 0h.1"/></svg>
+          <h2 id="chat-title">Audience replies</h2><span id="total">16</span>
+          <button type="button" id="clear-filter" aria-label="Show all replies" title="Show all replies" hidden>Clear</button>
+        </header>
+        <div id="lines" tabindex="0" aria-label="Replies"></div>
+        <div id="readout"><span class="signal"></span><span id="stats">Loading the cast…</span></div>
+      </section>
+    </div>
+    <footer class="bottom">
+      <span id="hint">Type a post to see 16 AI ghosts react.</span>
+      <span class="credits">Built with <a href="https://github.com/anomalyco/blood" target="_blank" rel="noreferrer">Blood</a> + <a href="https://github.com/Heman10x-NGU/llama.blood" target="_blank" rel="noreferrer">llama.blood</a></span>
+    </footer>
+    <div role="status" class="visually-hidden" id="announce"></div>
+    <div id="notice" role="alert" hidden></div>
+    <noscript>Enable JavaScript to see the animated audience.</noscript>
+  </main>
+
+  <dialog id="details" aria-labelledby="details-title">
+    <form method="dialog"><button type="submit" id="close" class="close" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M4 16 16 4"/></svg></button></form>
+    <img src="favicon.svg" width="44" height="44" alt="">
+    <h2 id="details-title">Meet the ghosts</h2>
+    <p>One local AI reads the post 16 ways. Each ghost decides what matters to it in this round. Their names and outfits stay the same. Their opinions can change with every post.</p>
+    <p>The ghosts see text only. These fictional replies can get facts wrong and don’t predict real engagement.</p>
+    <p id="mode-info"></p>
+    <p>Pick a ghost or a reply to match them up. Use the reaction counts to filter replies. Press Escape to clear a selection or stop the demo.</p>
+    <p id="engine-info"></p>
+    <p id="round-info"></p>
+  </dialog>
+  <dialog id="picker" aria-labelledby="picker-title">
+    <form method="dialog"><button class="close" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M4 16 16 4"/></svg></button></form>
+    <h2 id="picker-title">News &amp; posts</h2>
+    <div class="tabs" role="group" aria-label="Choose a source">
+      <button type="button" data-source="paste" aria-pressed="true">Paste text</button>
+      <button type="button" data-source="nasa">NASA</button>
+      <button type="button" data-source="hn">Show HN</button>
+      <button type="button" data-source="x">X</button>
+    </div>
+    <form id="x-form" hidden>
+      <label for="x-url">Public X post URL <a href="https://x.com/" target="_blank" rel="noreferrer">Open X ↗</a></label>
+      <div class="url-row">
+        <input id="x-url" type="url" placeholder="https://x.com/username/status/…" required autocomplete="off">
+        <button class="toolbar-btn" type="submit">Load</button>
+      </div>
+      <p class="privacy">Copy a post link from X and paste it here. Load fetches the public text for review.</p>
+    </form>
+    <p id="source-status" role="status" hidden></p>
+    <div id="stories"></div>
+    <form id="source-form" autocomplete="off">
+      <div id="source-origin" hidden>
+        <span id="source-date"></span>
+        <a id="source-link" target="_blank" rel="noreferrer">Open original ↗</a>
+      </div>
+      <label for="headline">Post or headline <span id="headline-count"></span></label>
+      <textarea id="headline" rows="3" placeholder="Paste a post or headline here…" required></textarea>
+      <div id="context-field">
+        <label for="context">Extra context <span id="context-count"></span></label>
+        <textarea id="context" rows="5" placeholder="Optional. Add a few lines from the article or thread. All 16 ghosts will read them."></textarea>
+      </div>
+      <p id="source-preview"></p>
+      <button type="submit" class="primary" id="source-apply">Get reactions</button>
+    </form>
+    <p class="privacy">Pasted text stays on this device. Loading a feed or post contacts that provider. Ghost replies are fictional and can get facts wrong.</p>
+  </dialog>
+  <dialog id="export" aria-labelledby="export-title">
+    <form method="dialog"><button class="close" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M4 16 16 4"/></svg></button></form>
+    <div class="save-layout">
+      <canvas id="poster" width="1080" height="1920" aria-label="Vertical preview of the post, votes and featured reply"></canvas>
+      <div>
+        <h2 id="export-title">Save this round</h2>
+        <label for="speaker">Featured ghost</label>
+        <select id="speaker"></select>
+        <p id="feature-text"></p>
+        <button class="primary" id="save-photo" type="button">Save PNG</button>
+        <p id="save-status" role="status"></p>
+        <p class="privacy">Only the post, vote totals, featured reply and any source credit appear in the export. Nothing gets uploaded.</p>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,171 @@
+/// A single-user loopback server. Routes are fixed: requests cannot select a
+/// filename, GPU model, prompt template, or backend URL.
+namespace ghost
+
+priv const INFO: u32 = 0
+priv const REACT: u32 = 1
+priv const FIRST_ASSET: u32 = 2
+
+priv struct Asset {
+    priv path: str
+    priv mime: str
+}
+
+priv fn files() -> Vec<Asset> {
+    [
+        Asset { path: "/", mime: "text/html; charset=utf-8" },
+        Asset { path: "/index.html", mime: "text/html; charset=utf-8" },
+        Asset { path: "/style.css", mime: "text/css; charset=utf-8" },
+        Asset { path: "/art.js", mime: "text/javascript; charset=utf-8" },
+        Asset { path: "/stage.js", mime: "text/javascript; charset=utf-8" },
+        Asset { path: "/sources.js", mime: "text/javascript; charset=utf-8" },
+        Asset { path: "/share.js", mime: "text/javascript; charset=utf-8" },
+        Asset { path: "/app.js", mime: "text/javascript; charset=utf-8" },
+        Asset { path: "/replay.js", mime: "text/javascript; charset=utf-8" },
+        Asset { path: "/favicon.svg", mime: "image/svg+xml" },
+        Asset { path: "/ghosts.png", mime: "image/png" },
+        Asset { path: "/fonts/jersey-10.woff2", mime: "font/woff2" },
+        Asset { path: "/fonts/space-grotesk.woff2", mime: "font/woff2" },
+    ]
+}
+
+priv fn asset(id: u32) -> http.Response needs { std.sys.Fs } {
+    let .Some(a) = files().get_cloned((id - FIRST_ASSET).to_u64()) else { return http.Response.text(404, "Not found") }
+    let file = if a.path == "/" { "/index.html" } else { a.path.clone() }
+    let bytes = std.sys.Fs.read("web$file") catch { std.sys.IoError { .. } => return http.Response.text(404, "Asset missing") }
+    http.Response.bytes(200, move bytes).with_content_type(a.mime)
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Cache-Control", "no-cache")
+        .with_header("Referrer-Policy", "no-referrer")
+        .with_header("Content-Security-Policy", "default-src 'self'; connect-src 'self' https://www.nasa.gov https://hacker-news.firebaseio.com https://publish.x.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
+}
+
+priv fn json(status: u16, move body: str) -> http.Response {
+    http.Response.text(status, move body).with_content_type("application/json").with_header("Cache-Control", "no-store")
+}
+
+priv fn error_text(message: str) -> str { "{\"error\":${std.json.encode<str>(message)}}" }
+
+priv fn problem(status: u16, message: str) -> http.Response {
+    json(status, error_text(message))
+}
+
+pub fn local_request(port: u16, host: str, origin: Option<str>) -> bool {
+    if host != "127.0.0.1:$port" && host != "localhost:$port" { return false }
+    if origin is .Some(s) { return s == "http://$host" }
+    true
+}
+
+priv fn reject(port: u16, req: http.Request) -> Option<http.Response> {
+    if !local_request(port, req.header("host") ?? "", req.header("origin")) {
+        return .Some(problem(403, "Only the local Ghost Audience page can access this room."))
+    }
+    if req.method() is .Post {
+        let ct = req.header("content-type") ?? ""
+        if !(ct.split(";").get_cloned(0) ?? "").trim().eq_ignore_ascii_case("application/json") {
+            return .Some(problem(415, "Send a JSON request."))
+        }
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct Info {
+    priv model: str
+    priv cast: Vec<CastMember>
+    priv limit: u64
+    priv context_limit: u64
+}
+
+priv fn answer(mut room: Room, meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { bcpp.GpuSys } {
+    if meta.route_id == INFO {
+        let info = Info { model: room.model_name.clone(), cast: cast(), limit: LIMIT, context_limit: CONTEXT_LIMIT }
+        return .Reply(json(200, std.json.encode<Info>(info)))
+    }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) catch { std.json.Bad { .. } => return .Reply(problem(400, "Invalid JSON.")) }
+    let .Some(field) = body.get_view("post") else { return .Reply(problem(400, "Missing post.")) }
+    let post = field.as_str() ?? ""
+    let context = ""
+    if body.get_view("context") is .Some(value) {
+        let .Some(text) = value.as_str() else { return .Reply(problem(400, "Context must be text.")) }
+        context = text
+    }
+    let seed = std.perf.now_ns() % 4_294_967_296
+    if body.get_view("seed") is .Some(s) {
+        let .Some(n) = s.as_u64() else { return .Reply(problem(400, "Invalid seed.")) }
+        if n > 4_294_967_295 { return .Reply(problem(400, "Seed exceeds 32 bits.")) }
+        seed = n
+    }
+    if room.active.is_some() { return .Reply(problem(409, "The audience is still reacting. Try again in a moment.")) }
+    room.begin(post, context, seed, meta.request_id) catch {
+        InputError { message } => return .Reply(problem(400, message))
+        bcpp.GpuError { message } => return .Reply(problem(500, message))
+    }
+    let head = http.ResponseHead.ok()
+    head.headers.set("Content-Type", "application/x-ndjson") ?? ()
+    head.headers.set("Cache-Control", "no-store") ?? ()
+    .Pull { head, flight: http.FlightId.new(meta.request_id) }
+}
+
+priv fn serve_step(mut room: Room, id: u64, mut out: std.bytes.Bytes) -> http.PullStep needs { bcpp.GpuSys } {
+    if room.active != .Some(id) { return .Abort }
+    let ballot = room.tick() catch {
+        bcpp.GpuError { message } => {
+            room.active = .None
+            out.push_str("${error_text(message)}\n")
+            return .Done
+        }
+    }
+    if ballot is .Some(b) { out.push_str("${std.json.encode<Ballot>(b)}\n") }
+    if room.active.is_none() {
+        out.push_str("${std.json.encode<ResultSet>(room.result())}\n")
+        return .Done
+    }
+    if ballot.is_some() { return .More }
+    .Wait
+}
+
+priv layer Theater(state: std.sync.Shared<std.sync.Mutex<Room>>, port: u16, wake: http.ServerHandle): http.Exchange needs { bcpp.GpuSys, std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/api/room", INFO)?
+        b.add(.Post, "/api/react", REACT)?
+        let id = FIRST_ASSET
+        for f in files() {
+            b.add(.Get, f.path, id)?
+            id += 1
+        }
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if reject(port, req) is .Some(r) { return .Reply(r) }
+        .Proceed
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if reject(port, req) is .Some(r) { return .Reply(r) }
+        if meta.match_status == 405 { return .Reply(problem(405, "Method not allowed.")) }
+        if meta.route_id >= FIRST_ASSET { return .Reply(asset(meta.route_id)) }
+        std.sync.Shared.with_mutex(state, { mut room => answer(mut room, meta, req) })
+    }
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let step = std.sync.Shared.with_mutex(state, { mut room => serve_step(mut room, flight.raw(), mut out) })
+        if step == http.PullStep.Wait { wake.wake() }
+        step
+    }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        std.sync.Shared.with_mutex(state, { mut room =>
+            if room.active == .Some(meta.request_id) { room.active = .None }
+        })
+    }
+}
+
+pub fn serve(move room: Room, port: u16) needs { std.sys.Host, bcpp.GpuSys } fails { std.sys.IoError, http.RouteConflict } {
+    let state = std.sync.Shared.new_mutex<Room>(move room)
+    defer std.sync.Shared.release_mutex<Room>(move state)
+    let stop = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+    defer { stop.close() ?? () }
+    let (srv, h) = http.BoundServer.bind(http.ServerConfig { port, config: http.Config { max_body: 20480 }, drain_ms: 1000 })?
+    defer h.release()
+    std.sys.Stdio.eprintln("Ghost Audience  •  http://127.0.0.1:${h.port()}  •  Ctrl+C to stop")
+    provide { Theater(state, h.port(), h), http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None } {
+        http.BoundServer.run_on_signals(move srv, stop)?
+    }
+}

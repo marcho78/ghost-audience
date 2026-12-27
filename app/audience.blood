@@ -1,0 +1,87 @@
+/// Seat numbers are stable across rounds, the stage and saved performances.
+namespace ghost
+
+pub const SEATS: u32 = 16
+pub const LIMIT: u64 = 280
+pub const CONTEXT_LIMIT: u64 = 1200
+pub const MAX_REPLY: u64 = 38
+pub const MAX_IDEAS: u64 = 42
+
+@derive(std.Json)
+pub struct CastMember {
+    pub name: str
+}
+
+/// Names and costumes are display-only. The model never sees a cast member,
+/// their seat number or any instructions specific to that seat.
+pub fn cast() -> Vec<CastMember> {
+    let names = ["Penny", "Sage", "Bowie", "Chip", "Fizz", "Orbit", "Miso", "Riff", "Bean", "Bolt", "Dot", "Ace", "Fern", "Glitch", "Nori", "Spook"]
+    [CastMember { name: n.clone() } for n in names]
+}
+
+pub fn question(post: str, context: str) -> str {
+    let extra = context.trim()
+    // Older captions sometimes put a truncated headline on stage and the
+    // complete text in context. Read that source only once.
+    if !extra.is_empty() && post.ends_with("…") && post.len() > 3 && extra.starts_with(post[0..post.len()-3]) {
+        return "Post: ${std.json.encode<str>(extra)}"
+    }
+    let quoted = "Post: ${std.json.encode<str>(post)}"
+    if extra.is_empty() || post.trim() == extra { return quoted }
+    "$quoted\nAdditional text: ${std.json.encode<str>(extra)}"
+}
+
+pub fn mood(rating: u32) -> str {
+    match rating {
+        1 => "leave"
+        2 => "boo"
+        3 => "unsure"
+        4 => "laugh"
+        5 => "love"
+        _ => "idle"
+    }
+}
+
+pub fn fits_text(text: str, limit: u64) -> bool {
+    let count: u64 = 0
+    for c in text.chars() {
+        count += 1
+        if count > limit || c == 0 { return false }
+    }
+    true
+}
+
+pub fn valid_post(post: str) -> bool {
+    !post.trim().is_empty() && fits_text(post, LIMIT)
+}
+
+pub fn clean_reply(line: str) -> str {
+    let s = (line.split("\n").get_cloned(0) ?? "").trim()
+    for stop in ["Feeling:", "Topic:", "Mood:"] { s = (s.split(stop).get_cloned(0) ?? "").trim() }
+    if s.starts_with("Reply:") { s = s[6..s.len()].trim() }
+    for pair in [["\"", "\""], ["“", "”"], ["'", "'"]] {
+        let lo = pair[0].len()
+        let hi = pair[1].len()
+        if s.len() >= lo + hi && s.starts_with(pair[0]) && s.ends_with(pair[1]) {
+            s = s[lo..s.len()-hi].trim()
+        }
+    }
+    if s.len() > 220 { return "${s[0..s.floor_char_boundary(217)]}…" }
+    s
+}
+
+@derive(std.Json)
+pub struct Reaction {
+    pub id: u64
+    pub mood: str
+    pub text: str
+}
+
+@derive(std.Json)
+pub struct ResultSet {
+    pub reactions: Vec<Reaction>
+    pub shared_tokens: u64
+    pub generated_tokens: u64
+    pub elapsed_ms: u64
+    pub seed: u64
+}

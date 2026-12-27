@@ -1,0 +1,206 @@
+/// A silhouette for every seat, including its own shade and trim.
+namespace sprites
+
+pub fn costume(mut t: Tile, id: u64, beat: u64) {
+    match id {
+        // Penny's beret
+        0 => t.stamp(9, 6, [
+            ".....kk............",
+            ".....bbkkkkk.......",
+            "...kprrrrrrrkk.....",
+            ".kphprrrrrrrrrkk...",
+            "kphprrrrrrrrrrrrkk.",
+            "kprrrrrrrrrrrrrrrbk",
+            "kbrrrrrrrrrrrrrbbbk",
+            ".kbbbbbbbbbbbbbbbk.",
+            "..kknnnnnnnnnnkkk..",
+            "...kkkkkkkkkkk.....",
+        ])
+        // Sage's sprout
+        1 => t.stamp(12, 3, [
+            "............kkk..",
+            ".kkk......kgmmmk.",
+            "kmmmgk...kgmmmgk.",
+            "kgmmmgk.kgmmggk..",
+            ".kgggmgkgmggkk...",
+            "..kkgggggkk......",
+            "....kkggk........",
+            "......kgk........",
+            ".......g.........",
+        ])
+        // Bowie's silk bow
+        2 => t.stamp(21, 6, [
+            "..kk.........kk.",
+            ".kppk......kpppk",
+            "khhppkk..kkphppk",
+            "khppprrkkrrppprk",
+            "kpprrrrppprrrprk",
+            "kprrrrkphrkrrrrk",
+            "kprrrrkprrkrrrbk",
+            "krrrbkkbbbkkbbk.",
+            ".kbkk......kkk..",
+            "..k.............",
+        ])
+        // Chip's headphones
+        3 => {
+            t.rect(14, 8, 12, 3, INK)
+            t.rect(12, 10, 16, 2, INK)
+            t.rect(15, 9, 10, 1, 0x7471ab)
+            for side in 0u64..2 {
+                let x = if side == 0 { 4u64 } else { 30u64 }
+                t.rect(x + (if side == 0 { 4 } else { 0 }), 14, 2, 8, INK)
+                t.rect(x + (if side == 0 { 5 } else { 0 }), 11, 5, 3, INK)
+                t.stamp(x, 19, [".kkkk.", "knnnnk", "kaaaak", "kaccck", "kaccck", "kaaaak", "knnnnk", ".kkkk."])
+            }
+        }
+        // Fizz's star clip
+        4 => t.stamp(23, 8, [
+            ".....y.....",
+            "....yly....",
+            "....yly....",
+            "yyyllyyyyyy",
+            ".yllyyyyyo.",
+            "..yyyyyyo..",
+            "..oyyyyyo..",
+            ".oyyyoyyyo.",
+            ".yyo...oyy.",
+            ".o.......o.",
+        ])
+        // Orbit's top hat
+        5 => t.stamp(10, 3, [
+            "....nnnnnnnnnnnn....",
+            "....nvvndddddnnn....",
+            "....nddnnnnnnnnn....",
+            "....nddnnnnnnnnn....",
+            "....nddnnnnnnnnn....",
+            "....nddnnnnnnnnn....",
+            "....yyllyyyyyyyo....",
+            "....oooooooooooo....",
+            ".nnndddnnnnnnnnnnnn.",
+            "kkkkkkkkkkkkkkkkkkkk",
+        ])
+        // Miso's cat ears
+        6 => t.stamp(8, 6, [
+            ".k....................k.",
+            ".kk..................kk.",
+            ".kmk................kmk.",
+            ".kmggk............kggmk.",
+            ".kmpmgkk........kkgmpmk.",
+            ".kmpppgmk......kmgpppmk.",
+            "kmppppgmk......kmgppppmk",
+            "kmmgggm..........mgggmmk",
+            "kmg..................gmk",
+            "kk....................kk",
+        ])
+        // Riff's propeller
+        7 => {
+            t.rect(19, 6, 2, 6, INK)
+            t.stamp(if beat == 0 { 11 } else { 13 }, 3, [
+                ".............ccc.",
+                ".rrr......caaccc.",
+                "rrrbb..yyccaa....",
+                "..rbbboyyo.......",
+                "......oooo.......",
+            ])
+        }
+        // Bean's lavender beanie
+        8 => t.stamp(8, 2, [
+            "..........wwww..........",
+            ".........wwwwwv.........",
+            ".........whhhvv.........",
+            "..........hvvv..........",
+            "........vvvvvvvv........",
+            "......vhvvvvvvvddd......",
+            "....vvhvvvvvvvvvdddd....",
+            "...vvhvvvvvvvvvvvdddd...",
+            "..vvhvvvvvvvvvvvvdddd...",
+            "..vvvvvvvvvvvvvvvdddd...",
+            ".kvvvvvvvvvvvvvvvvvvvvk.",
+            ".khvvhvvhvvhvvhvvhvvhvk.",
+            ".kdvvdvvdvvdvvdvvdvvdvk.",
+            "..kkkkkkkkkkkkkkkkkkkk..",
+        ])
+        // Bolt's lightning bolt
+        9 => t.stamp(10, 5, [
+            "......lllyy",
+            ".....lllyy.",
+            "....lllyy..",
+            "...lllyy...",
+            "..llyyyyyyy",
+            ".lyyyyyyyy.",
+            "yyyyyyyyy..",
+            "....yyyo...",
+            "...yyyo....",
+            "..yyo......",
+            ".yo........",
+        ])
+        // Dot's round glasses
+        10 => t.stamp(7, 18, [
+            "....kkkkkk......kkkkkk....",
+            "...k......k....k......k...",
+            "..k........k..k........k..",
+            "kkk........kkkk........kkk",
+            "..k........k..k........k..",
+            "..k........k..k........k..",
+            "..k........k..k........k..",
+            "...k......k....k......k...",
+            "....kkkkkk......kkkkkk....",
+        ])
+        // Ace's crown
+        11 => t.stamp(11, 4, [
+            "........yy........",
+            ".y.....yllm.....y.",
+            ".yy....ylly....yy.",
+            ".ylly.yyyyyo.ylyy.",
+            ".yllyyyyyyyyyylyy.",
+            "..ylyyyrryyvvyyy..",
+            "..yyyyyrryyvvyyy..",
+            "..oooooooooooooo..",
+            "..llllllllllllyy..",
+            "..oooooooooooooo..",
+        ])
+        // Fern's daisy
+        12 => t.stamp(22, 7, [
+            "....www.....",
+            "...wwwww....",
+            "wwwwwwwwwww.",
+            "wwwwyyywwww.",
+            ".wwwylywww..",
+            "...wyyyw....",
+            "..wwwwwll...",
+            ".wwwwwwlll..",
+            ".www.wwlll..",
+            ".........ggg",
+        ])
+        // Glitch's antenna
+        13 => {
+            t.rect(19, 6, 2, 6, INK)
+            t.stamp(17, 2, [".pppp.", "phrhrr", "pwrprr", "prrrrb", ".bbbb."])
+            t.stamp(15, 10, ["..ndddnn..", ".nvvvddnn.", "nnnnnnnnnn"])
+        }
+        // Nori's cap
+        14 => t.stamp(7, 6, [
+            "..........aa............",
+            ".......ccccaaaa.........",
+            ".....caccaaaaaaaa.......",
+            "....caccaaaaawwaaa......",
+            "...caccaaaaawccwaaa.....",
+            "..caccaaaaaawwcwaaaa....",
+            "..aaccaaaaaaawwaaaaaa...",
+            ".kknnnnnnnnnnnnnnnnnnnkk",
+            "kkk........nnnnnnnnnnnnn",
+        ])
+        // Spook's little horns
+        _ => t.stamp(7, 6, [
+            ".n......................n.",
+            ".nd....................dn.",
+            ".ndd..................ddn.",
+            ".nddn................nddn.",
+            ".nnddn..............nddnn.",
+            ".nnnddnn..........nnddnnn.",
+            ".nnnndnn..........nndnnnn.",
+            "..nnnn..............nnnn..",
+            "...nn................nn...",
+        ])
+    }
+}

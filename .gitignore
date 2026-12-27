@@ -1,0 +1,32 @@
+# Local tools, inference dependencies and model weights
+.local/
+.blood/
+.build/
+target/
+*.gguf
+*.safetensors
+*.part
+
+# Generated exports and recordings
+/dist/
+/scripts/record.cjs
+*.gif
+*.mp4
+*.webm
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.aac
+*.zip
+
+# Development files and local configuration
+node_modules/
+playwright-report/
+test-results/
+.env
+.env.*
+.DS_Store
+*.log
+__pycache__/
+*.pyc

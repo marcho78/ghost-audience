@@ -1,0 +1,147 @@
+namespace ghost
+
+test "sixteen distinct names have no model instructions" {
+    let people = cast()
+    assert people.len() == SEATS.to_u64()
+    for i in 0u64..people.len() {
+        let data = std.json.encode<CastMember>(people[i])
+        assert data == "{\"name\":\"${people[i].name}\"}"
+        for j in 0u64..i { assert people[i].name != people[j].name }
+    }
+}
+
+test "limit counts Unicode code points, including supplementary characters" {
+    let s = ""
+    for _ in 0u64..LIMIT { s.push("👻") }
+    assert valid_post(s)
+    assert !valid_post("${s}a")
+    assert !valid_post("  \n\t")
+}
+
+test "reply stays on one line and respects Unicode boundaries" {
+    assert clean_reply("  Reply: \"Rent on a shortcut?\"\nAgain") == "Rent on a shortcut?"
+    assert clean_reply("“I quit.” Feeling: disgusted") == "I quit."
+    let s = ""
+    for _ in 0u64..60 { s.push("👻") }
+    assert clean_reply(s).len() <= 220
+}
+
+test "quotes and source excerpts are data; old duplicate imports are folded" {
+    assert question("a\nb", "") == "Post: \"a\\nb\""
+    assert question("a", "b\nc") == "Post: \"a\"\nAdditional text: \"b\\nc\""
+    assert question("Head…", "Headline. And some more. ") == question("Headline. And some more.", "")
+    assert question("Already here.", "Already here.") == question("Already here.", "")
+    assert question("Head…", "unrelated") != question("unrelated", "")
+}
+
+test "context has an independent Unicode limit" {
+    assert fits_text("", CONTEXT_LIMIT)
+    assert fits_text("😊🌱", 2)
+    assert !fits_text("😊🌱", 1)
+}
+
+test "critical and sarcastic replies survive the same formatting as praise" {
+    for text in ["Delete it.", "Great. Another subscription.", "I love this!", "NOOOOOO"] {
+        assert clean_reply("Reply: $text\nFeeling: annoyed") == text
+    }
+}
+
+test "each reader can choose only a subject that they raised themselves" {
+    let options = ["daily cost, local access", "daily cost, overnight service", "???"]
+    let picked = interests(options, "daily cost, local access, overnight service", [])
+    assert picked.len() == 3
+    for i in 0u64..2 { assert options[i].contains(picked[i]) && !picked[i].is_empty() }
+    assert picked[0] != picked[1]
+    assert picked[2] == ""
+}
+
+test "new measurements and duplicate comments are detectable without reading sentiment" {
+    let source = words("Rent dropped from $450 to $300.")
+    let prices = measurements("Rent dropped from $450 to $300.")
+    assert new_quantity("The new price is $30.", prices)
+    assert !new_quantity("Still $300? That's garbage.", prices)
+    let pool = [
+        draft(0, "Still $300? I quit.", 2, source, prices),
+        draft(1, "Still $300? I quit.", 2, source, prices),
+        draft(1, "The rent is half my paycheck!", 2, source, prices),
+    ]
+    let picked = select_lines(pool, 2)
+    assert picked == [0u64, 2u64]
+}
+
+test "quantities preserve units, decimal points and prices" {
+    let source = measurements("8-slide report for 1.1M people. 4 rigs. $10k. RAM is 32 GB.")
+    for s in ["8 slides", "1.1M people", "4-rig", "$10k", "32GB"] { assert !new_quantity(s, source) }
+    for s in ["8 hours", "$1.1M", "4 days", "$20k", "32 TB"] { assert new_quantity(s, source) }
+    assert measurements("👻 went on a trip. 40°C").len() == 1
+}
+
+test "unanimous views need a real alternative; an icon cannot manufacture one" {
+    let source = words("Closing the night bus saves money.")
+    let pair = [
+        draft(0, "I welcome the savings.", 1, source, []),
+        draft(1, "This will help the budget.", 1, source, []),
+    ]
+    let first = select_lines(pair, 2)
+    keep_contrast(pair, mut first)
+    assert !distinct_readings(pair, first)
+    assert first == [0u64, 1u64]
+    let drafts = [
+        pair[0].clone(), pair[1].clone(),
+        draft(1, "Now how do night workers get home?", 2, source, []),
+    ]
+    keep_contrast(drafts, mut first)
+    assert clear_contrast(drafts, first)
+    assert first == [0u64, 2u64]
+    assert complete_lines(drafts, first)
+    assert !complete_lines(drafts, [0u64, 0u64])
+}
+
+test "unanimous objections also get a second look without requiring praise" {
+    let source = words("We cut weekend trains.")
+    let drafts = [
+        draft(0, "No way. My shift starts Saturday.", 2, source, []),
+        draft(1, "Terrible idea.", 2, source, []),
+        draft(1, "Will there be a replacement bus?", 3, source, []),
+    ]
+    let picks: Vec<u64> = [0, 1]
+    keep_contrast(drafts, mut picks)
+    assert distinct_readings(drafts, picks)
+    assert !clear_contrast(drafts, picks)
+    assert picks == [0u64, 2u64]
+}
+
+test "a reader can highlight a source sentence without changing fractions or adding text" {
+    let fragments = highlights("We served 1.5 million meals. Our budget fell.", "Next year we want gardens.", ["food budget", "meal count", "gardens", "charging"])
+    assert fragments == ["Our budget fell.", "We served 1.5 million meals.", "Next year we want gardens.", ""]
+}
+
+test "AI size shorthand keeps parameter counts separate from unrelated figures" {
+    let s = "An AI talk for 2M people. Our 14B models work locally, even the 1.5B model."
+    assert expand_sizes(s, words(s)) == "An AI talk for 2M people. Our 14B-parameter models work locally, even the 1.5B-parameter model."
+    for line in ["2B model trains", "An AI startup has a $2B model budget.", "A 2B-parameter language model", "AI 🙌", "New AI 3B modeling tools", "A 2B modeler for an AI app"] {
+        assert expand_sizes(line, words(line)) == line
+    }
+}
+
+test "second readings come from the same reader without repeating the first subject" {
+    let lists = ["travel time, weekend trains", "night shift", "travel time, night shifts"]
+    let post = "Weekend trains reduce travel time for night shifts."
+    let a = interests(lists, post, [])
+    let b = interests(lists, post, a)
+    assert !b[0].is_empty() && b[0] != a[0] && lists[0].contains(b[0])
+    assert a[1] == "night shift" && b[1].is_empty()
+    assert !b[2].is_empty() && b[2] != a[2] && lists[2].contains(b[2])
+}
+
+test "grounding and novelty scores are independent of the model's verdict" {
+    let source = "The train runs until midnight."
+    let example = "Midnight is enough time to get home."
+    let a = draft(0, example, 1, words(source), [])
+    let b = draft(0, example, 2, words(source), [])
+    let c = draft(0, example, 3, words(source), [])
+    assert a.merit == b.merit && a.merit == c.merit
+    let invented = draft(1, "The train runs for 15 hours.", 2, words(source), [])
+    assert weak_line([invented], [0u64])
+    assert !weak_line([a], [0u64])
+}

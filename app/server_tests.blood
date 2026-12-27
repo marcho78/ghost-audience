@@ -1,0 +1,23 @@
+namespace ghost
+
+test "loopback host and browser origin must match" {
+    assert local_request(4766, "localhost:4766", .Some("http://localhost:4766"))
+    assert local_request(4766, "127.0.0.1:4766", .None)
+    assert !local_request(4766, "localhost:4766", .Some("https://example.org"))
+    assert !local_request(4766, "localhost:4766", .Some("http://localhost:8000"))
+    assert !local_request(4766, "localhost:9000", .None)
+    assert !local_request(4766, "fake.example:4766", .None)
+    assert !local_request(4766, "localhost:4766", .Some("null"))
+}
+
+test "every model vote has a distinct animation name" {
+    let labels: Vec<str> = []
+    for n in 1u32..=5 {
+        let label = mood(n)
+        assert !labels.contains(label)
+        assert label != "idle"
+        labels.push(label)
+    }
+    assert mood(0) == "idle"
+    assert mood(6) == "idle"
+}

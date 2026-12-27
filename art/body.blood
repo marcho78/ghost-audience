@@ -1,0 +1,78 @@
+namespace sprites
+
+@derive(Copy)
+pub struct Palette {
+    pub rim: u32
+    pub fill: u32
+    pub shade: u32
+    pub edge: u32
+}
+
+pub fn palette(id: u64) -> Palette {
+    // Lit from the upper left. Keep the shadow colors saturated at small sizes.
+    let colors = match id {
+        0 => [0xfff8c5u32, 0xffdb79, 0xffa855, 0xe67852]
+        1 => [0xe0fff8u32, 0x70f0ce, 0x2ac7b4, 0x228d9d]
+        2 => [0xffe6f7u32, 0xff9fc7, 0xf474a6, 0xbb498e]
+        3 => [0xecf9ffu32, 0x9cdaff, 0x6c9ee9, 0x5663bc]
+        4 => [0xfffbf5u32, 0xfff4d2, 0xffca9c, 0xd48783]
+        5 => [0xffe6ffu32, 0xcfadff, 0x9b77ef, 0x7153b5]
+        6 => [0xf6ffcbu32, 0xbaec7c, 0x6ec479, 0x37a18a]
+        7 => [0xffe7cdu32, 0xffab8c, 0xf57367, 0xc94768]
+        8 => [0xffefffu32, 0xe9b8ff, 0xbc75db, 0x8451bb]
+        9 => [0xfff1cau32, 0xffbf65, 0xff874e, 0xce5352]
+        10 => [0xffffffu32, 0xfff6eb, 0xbeccff, 0x8a8bd9]
+        11 => [0xe6fffdu32, 0x75eaff, 0x34b4da, 0x307abf]
+        12 => [0xf4ffecu32, 0x9bffb2, 0x40da97, 0x31a49a]
+        13 => [0xf9eeffu32, 0xff92bd, 0xf25f93, 0xc03a80]
+        14 => [0xe1f4ffu32, 0x9baeff, 0x7c77ee, 0x5944b5]
+        _ => [0xfff1d8u32, 0xff9c85, 0xf36262, 0xb84167]
+    }
+    Palette { rim: colors[0], fill: colors[1], shade: colors[2], edge: colors[3] }
+}
+
+pub fn body(mut t: Tile, c: Palette, phase: u64) {
+    // A round dome with a wind-blown, three-lobed hem.
+    let widths = [4u64, 7, 8, 9, 10, 11, 11, 12, 12, 12, 12, 12, 12, 12, 12, 12, 13, 13, 13, 13, 13, 13]
+    for dy in 0u64..widths.len() {
+        let w = widths[dy]
+        let y = 11 + dy
+        t.rect(20 - w, y, w * 2, 1, c.fill)
+        t.rect(20 - w, y, 1, 1, c.rim)
+        t.rect(20 + w - 2, y, 2, 1, c.shade)
+        if dy >= 8 { t.rect(20 + w - 1, y, 1, 1, c.edge) }
+        if dy > 13 { t.rect(20 + w - 3, y, 1, 1, c.shade) }
+    }
+    t.rect(16, 11, 8, 1, c.rim)
+    t.rect(13, 12, 13, 1, c.rim)
+    t.rect(12, 13, 5, 1, c.rim)
+    t.rect(11, 14, 3, 1, c.rim)
+    t.rect(11, 17, 2, 2, SNOW)
+    t.rect(13, 16, 2, 1, SNOW)
+    let hem = [3u64, 5, 6, 6, 6, 5, 4, 3, 3, 4, 5, 6, 6, 6, 6, 5, 4, 3, 3, 4, 5, 6, 6, 6, 5, 3]
+    for j in 0u64..26 {
+        let x = 7 + j
+        let depth = hem[j] + (if (j > 8 && j < 17) { phase } else { 1 - phase })
+        let bottom = 30 + depth
+        let col = if j == 0 { c.rim } else if j >= 23 { c.shade } else { c.fill }
+        t.rect(x, 30, 1, depth, col)
+        t.rect(x, bottom - 3, 1, 2, c.shade)
+        t.rect(x, bottom - 1, 1, 1, c.edge)
+    }
+}
+
+pub fn hands(mut t: Tile, c: Palette, mood: u64, beat: u64) {
+    for side in 0u64..2 {
+        let raised = mood == 1 || mood == 2 || (mood == 4 && side == beat) || (mood == 3 && side == 1)
+        let y = if raised { 19u64 + 2 * ((side + beat) % 2) } else { 26u64 + beat }
+        let x = if side == 0 { 2u64 } else { 31u64 }
+        t.rect(x + 1, y, 5, 7, c.edge)
+        t.rect(x, y + 1, 7, 5, c.edge)
+        t.rect(x + 1, y, 4, 5, c.fill)
+        t.rect(x, y + 1, 6, 4, c.fill)
+        t.rect(x + 1, y, 3, 1, c.rim)
+        t.rect(x, y + 1, 1, 2, c.rim)
+        let join = if raised { y + 4 } else { y }
+        t.rect(if side == 0 { 5 } else { 30 }, join, 5, 4, c.shade)
+    }
+}

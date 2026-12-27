@@ -1,0 +1,102 @@
+/// Pixel art source for the theater. Columns are seats, rows are paired
+/// animation frames. Committing the small PNG keeps replay mode build-free.
+namespace sprites
+
+pub const CELL: u64 = 40
+pub const COLS: u64 = 16
+pub const ROWS: u64 = 16
+pub const INK: u32 = 0x211633
+pub const SNOW: u32 = 0xfff9ec
+pub const BERRY: u32 = 0xff517b
+
+pub struct Tile {
+    pub px: Vec<u32>
+}
+
+pub fn Tile.empty() -> Tile { Tile { px: Vec.filled(CELL * CELL, 0u32) } }
+
+pub fn Tile.rect(mut t: Tile, x: u64, y: u64, w: u64, h: u64, color: u32) {
+    for j in y..(y + h) {
+        for i in x..(x + w) { t.px[j * CELL + i] = color }
+    }
+}
+
+/// Draw tiny props with a small shared palette. The period is transparent.
+pub fn Tile.stamp(mut t: Tile, x: u64, y: u64, pattern: [str]) {
+    for j in 0u64..pattern.len() {
+        let row = pattern[j]
+        for i in 0u64..row.len() {
+            let color = match row.byte(i) {
+                'k' => INK
+                'w' => SNOW
+                'l' => 0xffeeb0u32
+                'y' => 0xffcd47u32
+                'o' => 0xea7437u32
+                'r' => 0xf93f5au32
+                'b' => 0x9b2552u32
+                'p' => 0xff80cbu32
+                'h' => 0xffc4e1u32
+                'v' => 0xa57af6u32
+                'd' => 0x5c429eu32
+                'n' => 0x3a305du32
+                'c' => 0x5addffu32
+                'a' => 0x2976c4u32
+                'm' => 0x86feb0u32
+                'g' => 0x2ebc89u32
+                's' => 0x457066u32
+                _ => 0u32
+            }
+            if color != 0 { t.rect(x + i, y + j, 1, 1, color) }
+        }
+    }
+}
+
+pub fn Tile.outline(mut t: Tile) {
+    let old = t.px.clone()
+    for y in 1u64..(CELL - 1) {
+        for x in 1u64..(CELL - 1) {
+            let i = y * CELL + x
+            if old[i] != 0 { continue }
+            if old[i - 1] != 0 || old[i + 1] != 0 || old[i - CELL] != 0 || old[i + CELL] != 0 {
+                t.px[i] = INK
+            }
+        }
+    }
+}
+
+pub fn sprite(id: u64, frame: u64) -> Tile {
+    let tile = Tile.empty()
+    let colors = palette(id)
+    let mood = frame / 2
+    let beat = frame % 2
+    hands(mut tile, colors, mood, beat)
+    body(mut tile, colors, beat)
+    face(mut tile, mood, beat, id)
+    costume(mut tile, id, beat)
+    tile.outline()
+    tile
+}
+
+pub fn main() needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let width = COLS * CELL
+    let height = ROWS * CELL
+    let pixels = Vec.filled(width * height * 4, 0u8)
+    for frame in 0u64..ROWS {
+        for id in 0u64..COLS {
+            let t = sprite(id, frame)
+            for y in 0u64..CELL {
+                for x in 0u64..CELL {
+                    let color = t.px[y * CELL + x]
+                    if color == 0 { continue }
+                    let i = ((frame * CELL + y) * width + id * CELL + x) * 4
+                    pixels[i] = (color >> 16).to_u8()
+                    pixels[i + 1] = ((color >> 8) & 255).to_u8()
+                    pixels[i + 2] = (color & 255).to_u8()
+                    pixels[i + 3] = 255
+                }
+            }
+        }
+    }
+    let sheet = image.Image { w: width.to_u32(), h: height.to_u32(), pixels: move pixels }
+    std.sys.Fs.write("web/ghosts.png", image.png_encode(sheet)?)?
+}

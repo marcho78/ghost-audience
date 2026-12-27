@@ -1,0 +1,81 @@
+namespace sprites
+
+priv fn eye(mut t: Tile, x: u64, y: u64, offset: u64) {
+    t.rect(x + 1, y, 2, 6, INK)
+    t.rect(x, y + 1, 4, 4, INK)
+    t.rect(x + 1 + offset, y + 1, 1, 1, SNOW)
+}
+
+priv fn heart(mut t: Tile, x: u64, y: u64) {
+    t.stamp(x, y, [
+        ".bb..bb.",
+        "brrbbrrb",
+        "rhwrrrrr",
+        "prrrrrrr",
+        ".prrrrb.",
+        "..prrb..",
+        "...bb...",
+    ])
+}
+
+pub fn face(mut t: Tile, mood: u64, beat: u64, id: u64) {
+    t.rect(10, 26, 4, 2, BERRY)
+    t.rect(26, 26, 4, 2, BERRY)
+    match mood {
+        1 => {
+            heart(mut t, 10, 19)
+            heart(mut t, 22, 19)
+            if beat == 0 {
+                t.stamp(17, 26, ["kkkkkk", "kkkkkk", ".kppk.", "..pp.."])
+            } else {
+                t.stamp(17, 26, ["k....k", ".kkkk."])
+            }
+        }
+        2 => {
+            t.stamp(10, 20, [".kk..............kk.", "..kkkk........kkkk..", "....kkk......kkk....", "..kkkk........kkkk..", ".kk..............kk."])
+            t.stamp(15, 25, ["kkkkkkkkkk", "kkkkkkkkkk", ".kkkkkkkk.", ".kppppppk.", "..pppppp..", "...kkkk..."])
+            t.stamp(9, 24 + beat, [".c.", "cwc", "caa", ".a."])
+            t.stamp(28, 24 + (1 - beat), [".c.", "cwc", "cca", ".a."])
+        }
+        3 => {
+            t.stamp(11, 18, ["...kkk.............", ".kkk.........kkkk..", "kk..............kk."])
+            eye(mut t, 13, 21, 1)
+            t.rect(23, 22, 5, 2, INK)
+            t.rect(24, 24, 3, 1, INK)
+            t.stamp(18, 27, ["...kk", "kkk.."])
+        }
+        4 | 5 => {
+            t.stamp(11, 19, ["kk..............kk", "kkkk..........kkkk", ".kkkkk......kkkkk.", "...kkkk....kkkk...", "..kkkk......kkkk..", "...kk........kk..."])
+            if mood == 4 && beat == 1 {
+                t.stamp(16, 26, ["..kkkk..", ".kwwwwk.", "kkkkkkkk", "kkkpppkk", ".kkkkkk."])
+            } else {
+                t.stamp(17, 26, ["..kk..", ".kkkk.", "kk..kk"])
+            }
+            if mood == 5 {
+                t.stamp(8, 23, ["cc", "ac", "ac", "aa", ".a"])
+                t.stamp(30, 23, ["cc", "ca", "ca", "aa", "a."])
+            }
+        }
+        6 => {
+            eye(mut t, 12, 19, beat)
+            eye(mut t, 24, 19, beat)
+            t.stamp(18, 25, [".kk.", "kkkk", ".kk."])
+        }
+        7 => {
+            t.rect(12, 23, 5, 2, INK)
+            t.rect(23, 23, 5, 2, INK)
+            t.stamp(18, 26, ["k..k", ".kk."])
+        }
+        _ => {
+            eye(mut t, 12, 20, beat)
+            eye(mut t, 24, 20, beat)
+            if id % 3 == 0 {
+                t.stamp(17, 26, ["k....k", ".kkkk."])
+            } else if id % 3 == 1 {
+                t.rect(18, 27, 4, 1, INK)
+            } else {
+                t.stamp(17, 26, ["k.k..k", ".k.kk."])
+            }
+        }
+    }
+}
